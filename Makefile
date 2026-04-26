@@ -291,6 +291,7 @@ clean:
 	$U/initcode $U/initcode.out $U/usys.S $U/_* \
 	$K/kernel \
 	mkfs/mkfs fs.img fs.img.bk .gdbinit __pycache__ xv6.out* \
+	mkfs/mkfs fs.img .gdbinit __pycache__ xv6.out* \
 	ph barrier
 
 # try to generate a unique GDB port
@@ -325,6 +326,7 @@ qemu: newfs.img $K/kernel fs.img
 
 # runs with existing fs.img, if present
 qemu-fs: $K/kernel fs.img
+qemu: $K/kernel fs.img
 	$(QEMU) $(QEMUOPTS)
 
 .gdbinit: .gdbinit.tmpl-riscv
