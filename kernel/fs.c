@@ -385,6 +385,7 @@ bmap(struct inode *ip, uint bn)
   uint addr, *a;
   struct buf *bp;
 
+  // === Phần 1: Direct blocks (bn = 0..10) ===
   if(bn < NDIRECT){
     if((addr = ip->addrs[bn]) == 0){
       addr = balloc(ip->dev);
@@ -396,6 +397,7 @@ bmap(struct inode *ip, uint bn)
   }
   bn -= NDIRECT;
 
+  // === Phần 2: Singly-indirect blocks (bn = 0..255) ===
   if(bn < NINDIRECT){
     // Load indirect block, allocating if necessary.
     if((addr = ip->addrs[NDIRECT]) == 0){
@@ -415,6 +417,52 @@ bmap(struct inode *ip, uint bn)
     }
     brelse(bp);
     return addr;
+  }
+  bn -= NINDIRECT;
+
+  // === Phần 3: Doubly-indirect blocks (bn = 0..65535) ===
+  // === Phần 3: Doubly-indirect blocks (bn = 0..65535) ===
+  if(bn < NINDIRECT * NINDIRECT){
+    // --- Bước 3a: Load doubly-indirect block ---
+    if((addr = ip->addrs[NDIRECT+1]) == 0){
+      addr = balloc(ip->dev);
+      if(addr == 0)
+        return 0;
+      ip->addrs[NDIRECT+1] = addr;
+    }
+    
+    // Đọc doubly-indirect block lên
+    bp = bread(ip->dev, addr);
+    a = (uint*)bp->data;
+
+    // --- Bước 3b: Tìm singly-indirect block bên trong ---
+    int idx1 = bn / NINDIRECT;
+    if((addr = a[idx1]) == 0){
+      addr = balloc(ip->dev);
+      if(addr){
+        a[idx1] = addr;
+        log_write(bp);
+      } else {
+        brelse(bp);
+        return 0; // Hết bộ nhớ
+      }
+    }
+    brelse(bp); // Giải phóng buffer cấp 2
+
+    // --- Bước 3c: Load singly-indirect block và tìm data block ---
+    bp = bread(ip->dev, addr);
+    a = (uint*)bp->data;
+    int idx2 = bn % NINDIRECT;
+    if((addr = a[idx2]) == 0){
+      addr = balloc(ip->dev);
+      if(addr){
+        a[idx2] = addr;
+        log_write(bp);
+      }
+    }
+    brelse(bp); // Giải phóng buffer cấp 1
+    
+    return addr; // TRẢ VỀ ĐỊA CHỈ KHỐI (Dòng quan trọng nhất để không bị panic)
   }
 
   panic("bmap: out of range");
@@ -446,6 +494,34 @@ itrunc(struct inode *ip)
     brelse(bp);
     bfree(ip->dev, ip->addrs[NDIRECT]);
     ip->addrs[NDIRECT] = 0;
+  }
+
+  // === Thêm phần này: Dọn dẹp Doubly-indirect block ===
+  if(ip->addrs[NDIRECT+1]){
+    // Đọc khối gián tiếp cấp 2 lên
+    struct buf *bp_double = bread(ip->dev, ip->addrs[NDIRECT+1]);
+    uint *a_double = (uint*)bp_double->data;
+
+    // Vòng lặp 1: Duyệt qua 256 ô chứa khối gián tiếp cấp 1
+    for(int j = 0; j < NINDIRECT; j++){
+      if(a_double[j]){
+        // Nếu có khối cấp 1, đọc nó lên
+        struct buf *bp_single = bread(ip->dev, a_double[j]);
+        uint *a_single = (uint*)bp_single->data;
+
+        // Vòng lặp 2: Duyệt qua 256 ô chứa khối dữ liệu (data block)
+        for(int k = 0; k < NINDIRECT; k++){
+          if(a_single[k]){
+            bfree(ip->dev, a_single[k]); // Xóa khối dữ liệu
+          }
+        }
+        brelse(bp_single);
+        bfree(ip->dev, a_double[j]); // Xóa khối gián tiếp cấp 1
+      }
+    }
+    brelse(bp_double);
+    bfree(ip->dev, ip->addrs[NDIRECT+1]); // Xóa khối gián tiếp cấp 2
+    ip->addrs[NDIRECT+1] = 0; // Gán lại mốc bằng 0
   }
 
   ip->size = 0;
